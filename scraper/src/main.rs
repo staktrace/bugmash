@@ -130,7 +130,7 @@ fn first_github_url(body: &str) -> Option<(String, String, Option<String>)> {
 }
 
 fn scrape_github_mail(mail: &ParsedMail) -> Result<(), String> {
-    let mut title = mail.headers.get_first_value("Subject").map_err(|e| format!("{:?}", e))?.unwrap_or("(no subject)".to_string());
+    let mut title = mail.headers.get_first_value("Subject").unwrap_or("(no subject)".to_string());
     title = title.trim_start_matches("Re: ").to_string();
     if title.starts_with("[") {
         if let Some(close_bracket) = title.find("]") {
@@ -143,15 +143,15 @@ fn scrape_github_mail(mail: &ParsedMail) -> Result<(), String> {
         }
     }
 
-    let sender = mail.headers.get_first_value("X-GitHub-Sender").map_err(|e| format!("{:?}", e))?.unwrap_or("Unknown".to_string());
-    let reason = match mail.headers.get_first_value("X-GitHub-Reason").map_err(|e| format!("{:?}", e))? {
+    let sender = mail.headers.get_first_value("X-GitHub-Sender").unwrap_or("Unknown".to_string());
+    let reason = match mail.headers.get_first_value("X-GitHub-Reason") {
         Some(ref s) if s == "review_requested" => "review",
         Some(ref s) if s == "ci_activity" => "review",
         Some(ref s) if s == "author" => "Reporter",
         Some(ref s) if s == "mention" => "CC",
         _ => "Watch",
     };
-    let stamp = mail.headers.get_first_value("Date").map_err(|e| format!("{:?}", e))?.map(|v| dateparse(&v).unwrap_or(0)).unwrap_or(0);
+    let stamp = mail.headers.get_first_value("Date").map(|v| dateparse(&v).unwrap_or(0)).unwrap_or(0);
     let plain_body = match get_plain_body(mail).map_err(|e| format!("{:?}", e))? {
         Some(x) => x,
         None => return Err("No plaintext body found".to_string()),
@@ -191,7 +191,7 @@ fn scrape_github_mail(mail: &ParsedMail) -> Result<(), String> {
 }
 
 fn mail_header(mail: &ParsedMail, header: &str) -> Result<Option<String>, String> {
-    mail.headers.get_first_value(header).map_err(|e| format!("Unable to read mail header: {:?}", e))
+    Ok(mail.headers.get_first_value(header))
 }
 
 fn bugmail_header(mail: &ParsedMail, header: &str) -> Result<Option<String>, String> {
@@ -625,19 +625,19 @@ fn main() {
     let saved_file = save_file(&input);
     let mail = mailparse::parse_mail(&input).unwrap_or_else(|e| fail(&saved_file, "Unable to parse mail", format!("{:?}", e)));
 
-    let github_reason = mail.headers.get_first_value("X-GitHub-Reason").unwrap_or_else(|e| fail(&saved_file, "Unable to read mail header", format!("{:?}", e)));
+    let github_reason = mail.headers.get_first_value("X-GitHub-Reason");
     if github_reason.is_some() {
         scrape_github_mail(&mail).unwrap_or_else(|e| fail(&saved_file, "Error while scraping github mail", e));
         fs::remove_file(&saved_file).unwrap_or_else(|e| fail(&saved_file, "Error removing file after processing", format!("{:?}", e)));
     }
 
-    let bugzilla_type = mail.headers.get_first_value("X-Bugzilla-Type").unwrap_or_else(|e| fail(&saved_file, "Unable to read mail header", format!("{:?}", e)));
+    let bugzilla_type = mail.headers.get_first_value("X-Bugzilla-Type");
     if let Some(bz_type) = bugzilla_type {
         scrape_bugzilla_mail(&bz_type, &mail).unwrap_or_else(|e| fail(&saved_file, "Error while scraping bugzilla mail", e));
         fs::remove_file(&saved_file).unwrap_or_else(|e| fail(&saved_file, "Error removing file after processing", format!("{:?}", e)));
     }
 
-    let phabricator = mail.headers.get_first_value("X-Phabricator-Sent-This-Message").unwrap_or_else(|e| fail(&saved_file, "Unable to read mail header", format!("{:?}", e)));
+    let phabricator = mail.headers.get_first_value("X-Phabricator-Sent-This-Message");
     if phabricator.is_some() {
         scrape_phabricator_mail(&mail).unwrap_or_else(|e| fail(&saved_file, "Error while scraping phab mail", e));
         fs::remove_file(&saved_file).unwrap_or_else(|e| fail(&saved_file, "Error removing file after processing", format!("{:?}", e)));
@@ -676,6 +676,21 @@ mod tests {
         assert_eq!(comments, vec![
             (3, "Alice Example [:alice] ".to_string(), "Fixed by flipping the widgets.\nShould be in the next nightly.".to_string()),
         ]);
+    }
+
+    #[test]
+    fn test_changed_crlf() {
+        // Real bugmail arrives with CRLF line endings; header values must not
+        // keep a trailing \r and the body must parse the same as with LF.
+        let lf = load("changed.eml");
+        let crlf = String::from_utf8(lf.clone()).unwrap().replace("\n", "\r\n").into_bytes();
+        let lf_mail = mailparse::parse_mail(&lf).unwrap();
+        let mail = mailparse::parse_mail(&crlf).unwrap();
+        assert_eq!(mail.headers.get_first_value("X-Bugzilla-Type").as_deref(), Some("changed"));
+        assert_eq!(parse_bugmail_metadata(&mail).unwrap(), parse_bugmail_metadata(&lf_mail).unwrap());
+        assert_eq!(parse_bugmail_metadata(&mail).unwrap().stamp, 1796871922);
+        assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
+        assert_eq!(parse_bugmail_change(&mail).unwrap(), parse_bugmail_change(&lf_mail).unwrap());
     }
 
     #[test]
