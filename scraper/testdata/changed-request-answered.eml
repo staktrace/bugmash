@@ -1,0 +1,89 @@
+Return-Path: <bugzilla-daemon@example.com>
+From: bugzilla-daemon@example.com
+To: me@example.com
+Subject: [Bug 123456] Widgets render upside down
+Date: Thu, 10 Dec 2026 03:05:22 +0000
+X-Bugzilla-Reason: FlagRequester
+X-Bugzilla-Type: changed request
+X-Bugzilla-Watch-Reason: None
+X-Bugzilla-ID: 123456
+X-Bugzilla-Product: Core
+X-Bugzilla-Who: carol@example.com
+X-Bugzilla-Changed-Fields: Flags Comment Created
+Message-ID: <bug-123456-1-abcdef@https.bugzilla.example.com/>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="17968446420.aBcD.1"
+
+--17968446420.aBcD.1
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Your request for review on attachment 9000001 has been granted by Carol Example [:carol] <carol@example.com>.
+
+Your request for feedback has been denied by Bob Example <bob@example.com>.
+
+Your request for needinfo has been cleared by Bob Example <bob@example.com>.
+
+https://bugzilla.example.com/show_bug.cgi?id=123456
+
+--- Comment #6 from Carol Example [:carol] <carol@example.com> 2026-12-09 22:05:20 EST ---
+Looks good, thanks!
+
+-- 
+Configure bugmail: https://bugzilla.example.com/userprefs.cgi?tab=email
+
+------- You are receiving this mail because: -------
+You are watching the component for the bug.
+
+--17968446420.aBcD.1
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html>
+    <head>
+      <base href="https://bugzilla.example.com/">
+    </head>
+    <body style="font-family: sans-serif">
+
+    <div id="flag_events">
+      <ul>
+        <li>
+          Your request for review on attachment 9000001
+          has been granted by
+          <span class="vcard"><a class="email" href="mailto:carol&#64;example.com" title="Carol Example [:carol] &lt;carol&#64;example.com&gt;"> <span class="fn">Carol Example [:carol]</span></a>
+</span>.
+        </li>
+        <li>
+          Your request for feedback
+          has been denied by
+          <span class="vcard"><a class="email" href="mailto:bob&#64;example.com" title="Bob Example &lt;bob&#64;example.com&gt;"> <span class="fn">Bob Example</span></a>
+</span>.
+        </li>
+        <li>
+          Your request for needinfo
+          has been cleared by
+          <span class="vcard"><a class="email" href="mailto:bob&#64;example.com" title="Bob Example &lt;bob&#64;example.com&gt;"> <span class="fn">Bob Example</span></a>
+</span>.
+        </li>
+      </ul>
+    </div>
+    <hr style="border: 1px dashed #969696">
+
+    <div id="comments">
+        <div>
+            <b><a href="https://bugzilla.example.com/show_bug.cgi?id=123456#c6">Comment # 6</a>
+              on <a href="https://bugzilla.example.com/show_bug.cgi?id=123456">Bug 123456</a>
+              from <span class="vcard"><a class="email" href="mailto:carol&#64;example.com" title="Carol Example [:carol] &lt;carol&#64;example.com&gt;"> <span class="fn">Carol Example [:carol]</span></a>
+</span>
+              at 2026-12-09 22:05:20 EST
+            </b>
+          <div class="comment" ><p>Looks good, thanks!</p>
+</div>
+        </div>
+    </div>
+    <br>
+
+    </body>
+</html>
+
+--17968446420.aBcD.1--

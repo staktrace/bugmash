@@ -209,6 +209,10 @@ fn bugzilla_normalized_reason(mail: &ParsedMail) -> Result<String, String> {
         Ok("CC".to_string())
     } else if reason.find("Voter").is_some() {
         Ok("Voter".to_string())
+    } else if reason.find("FlagRequest").is_some() {
+        // Only involved because of a flag request from/to me; the request
+        // itself goes into the requests/reviews tables.
+        Ok("CC".to_string())
     } else if reason.find("None").is_some() {
         if watch_reason.is_some() {
             Ok("Watch".to_string())
@@ -369,6 +373,99 @@ fn parse_bugmail_newbug(mail: &ParsedMail) -> Result<NewBug, String> {
     })
 }
 
+#[derive(Debug, PartialEq)]
+enum FlagEvent {
+    // Someone requested a flag from me.
+    Requested { flag: String, attachment: u32 },
+    // A flag I requested was granted (Some(true)), denied (Some(false)) or
+    // cleared without an answer (None), e.g. a needinfo that was answered.
+    Answered { flag: String, attachment: u32, granted: Option<bool>, author: String, author_email: String },
+    // Any other flag change (e.g. for flag type cc lists).
+    Set,
+}
+
+// Since bug 1883428 bugzilla no longer sends separate request bugmails;
+// instead "changed request" and "new request" bugmails start with one
+// paragraph per flag event relevant to the recipient.
+fn parse_flag_events(mail: &ParsedMail) -> Result<Vec<FlagEvent>, String> {
+    let body = bugmail_body_text(mail)?;
+    let end = ["--- Comment #", "Bug ID: ", "|Removed"].iter()
+        .filter_map(|marker| body.find(marker))
+        .min()
+        .unwrap_or(body.len());
+    let requested_re = Regex::new(r"^.* has requested (\S+)(?: for attachment (\d+))? from you on this bug\.$").unwrap();
+    let answered_re = Regex::new(r"^Your request for (\S+)(?: on attachment (\d+))? has been (granted|denied|cleared) by (.*)\.$").unwrap();
+    let set_re = Regex::new(r"^.* set \S+(?: for attachment \d+)?(?: \(cleared\))?\.$").unwrap();
+    let identity_re = Regex::new(r"^(.*) <([^>]*)>$").unwrap();
+
+    let mut events = Vec::new();
+    for line in body[0..end].lines() {
+        if let Some(m) = requested_re.captures(line) {
+            events.push(FlagEvent::Requested {
+                flag: m[1].to_string(),
+                attachment: m.get(2).map_or(Ok(0), |a| a.as_str().parse()).map_err(|e| format!("{:?}", e))?,
+            });
+        } else if let Some(m) = answered_re.captures(line) {
+            let (author, author_email) = match identity_re.captures(&m[4]) {
+                Some(id) => (id[1].to_string(), id[2].to_string()),
+                None => (m[4].to_string(), m[4].to_string()),
+            };
+            events.push(FlagEvent::Answered {
+                flag: m[1].to_string(),
+                attachment: m.get(2).map_or(Ok(0), |a| a.as_str().parse()).map_err(|e| format!("{:?}", e))?,
+                granted: match &m[3] {
+                    "granted" => Some(true),
+                    "denied" => Some(false),
+                    _ => None,
+                },
+                author,
+                author_email,
+            });
+        } else if set_re.is_match(line) {
+            events.push(FlagEvent::Set);
+        }
+    }
+    if events.is_empty() {
+        return Err("Unable to find any flag events in request bugmail".to_string());
+    }
+    Ok(events)
+}
+
+fn insert_flag_events(db: &mysql::Pool, id: &str, stamp: i64, events: &[FlagEvent]) -> Result<(), String> {
+    for event in events {
+        match event {
+            FlagEvent::Requested { flag, attachment } => {
+                db.prep_exec(r#"INSERT INTO requests (bug, stamp, attachment, title, flag)
+                                VALUES (:id, FROM_UNIXTIME(:stamp), :attachment, :title, :flag)"#, params! {
+                    id,
+                    stamp,
+                    attachment,
+                    "title" => "",
+                    flag
+                }).map_err(|e| format!("{:?}", e))?;
+            }
+            FlagEvent::Answered { flag, attachment, granted: Some(granted), author, author_email } => {
+                db.prep_exec(r#"INSERT INTO reviews (bug, stamp, attachment, title, flag, author, authoremail, granted, comment)
+                                VALUES (:id, FROM_UNIXTIME(:stamp), :attachment, :title, :flag, :author, :author_email, :granted, :comment)"#, params! {
+                    id,
+                    stamp,
+                    attachment,
+                    "title" => "",
+                    flag,
+                    author,
+                    author_email,
+                    granted,
+                    "comment" => "",
+                }).map_err(|e| format!("{:?}", e))?;
+            }
+            // Cleared requests and other flag changes are already recorded
+            // via the change table and comments.
+            FlagEvent::Answered { granted: None, .. } | FlagEvent::Set => (),
+        }
+    }
+    Ok(())
+}
+
 fn scrape_bugmail_newbug(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
     let reason = bugzilla_normalized_reason(mail)?;
     let newbug = parse_bugmail_newbug(mail)?;
@@ -470,19 +567,21 @@ fn scrape_comments(mail: &ParsedMail) -> Result<Vec<(i32, String, String)>, Stri
     Ok(comment_tuples)
 }
 
-fn parse_bugmail_change(mail: &ParsedMail) -> Result<(Vec<(String, String, String)>, Vec<(i32, String, String)>), String> {
+fn parse_bugmail_change(mail: &ParsedMail, has_flag_events: bool) -> Result<(Vec<(String, String, String)>, Vec<(i32, String, String)>), String> {
     let dom = bugmail_body(mail)?;
     let changes = scrape_change_table(&dom, "")?;
     let comments = scrape_comments(mail)?;
-    if changes.len() == 0 && comments.len() == 0 {
+    // Someone who only gets the bugmail because of a flag event doesn't get
+    // the change table, and there might not be a comment either.
+    if changes.len() == 0 && comments.len() == 0 && !has_flag_events {
         return Err("Unable to extract meaningful data from changed email".to_string());
     }
     Ok((changes, comments))
 }
 
-fn scrape_bugmail_change(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
+fn scrape_bugmail_change(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64, has_flag_events: bool) -> Result<(), String> {
     let reason = bugzilla_normalized_reason(mail)?;
-    let (changes, comments) = parse_bugmail_change(mail)?;
+    let (changes, comments) = parse_bugmail_change(mail, has_flag_events)?;
     insert_changes(db, id, stamp, &reason, &changes)?;
     insert_comments(db, id, stamp, &reason, &comments)?;
     Ok(())
@@ -526,6 +625,13 @@ fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> 
         secure,
     }).map_err(|e| format!("{:?}", e))?;
 
+    // "changed request" and "new request" are regular changed/new bugmails
+    // that also carry flag events.
+    let (bz_type, has_flag_events) = match bz_type.strip_suffix(" request") {
+        Some(base_type) => (base_type, true),
+        None => (bz_type, false),
+    };
+
     if bz_type == "request" {
         scrape_bugmail_request(mail, &db, &id, stamp)
     } else if secure {
@@ -536,11 +642,15 @@ fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> 
         insert_changes(&db, &id, stamp, &reason, &changes)?;
         Ok(())
     } else if bz_type == "new" {
-        scrape_bugmail_newbug(mail, &db, &id, stamp)
-    } else if bz_type == "dep_changed" {
+        let flag_events = if has_flag_events { parse_flag_events(mail)? } else { Vec::new() };
+        scrape_bugmail_newbug(mail, &db, &id, stamp)?;
+        insert_flag_events(&db, &id, stamp, &flag_events)
+    } else if bz_type == "dep_changed" && !has_flag_events {
         scrape_bugmail_depchange(mail, &db, &id, stamp)
     } else if bz_type == "changed" {
-        scrape_bugmail_change(mail, &db, &id, stamp)
+        let flag_events = if has_flag_events { parse_flag_events(mail)? } else { Vec::new() };
+        scrape_bugmail_change(mail, &db, &id, stamp, has_flag_events)?;
+        insert_flag_events(&db, &id, stamp, &flag_events)
     } else {
         Err(format!("Unknown bugmail type {}", bz_type))
     }
@@ -693,7 +803,7 @@ mod tests {
             secure: false,
         });
         assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
-        let (changes, comments) = parse_bugmail_change(&mail).unwrap();
+        let (changes, comments) = parse_bugmail_change(&mail, false).unwrap();
         assert_eq!(changes, vec![
             change("Status", "NEW", "RESOLVED"),
             change("Resolution", "", "FIXED"),
@@ -707,7 +817,7 @@ mod tests {
     fn test_changed_multiple_tables() {
         let raw = load("changed-multi.eml");
         let mail = mailparse::parse_mail(&raw).unwrap();
-        let (changes, comments) = parse_bugmail_change(&mail).unwrap();
+        let (changes, comments) = parse_bugmail_change(&mail, false).unwrap();
         assert_eq!(changes, vec![
             change("Status", "NEW", "RESOLVED"),
             change("Resolution", "", "FIXED"),
@@ -732,7 +842,59 @@ mod tests {
         assert_eq!(parse_bugmail_metadata(&mail).unwrap(), parse_bugmail_metadata(&lf_mail).unwrap());
         assert_eq!(parse_bugmail_metadata(&mail).unwrap().stamp, 1796871922);
         assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
-        assert_eq!(parse_bugmail_change(&mail).unwrap(), parse_bugmail_change(&lf_mail).unwrap());
+        assert_eq!(parse_bugmail_change(&mail, false).unwrap(), parse_bugmail_change(&lf_mail, false).unwrap());
+    }
+
+    #[test]
+    fn test_changed_request() {
+        let raw = load("changed-request.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(mail.headers.get_first_value("X-Bugzilla-Type").as_deref(), Some("changed request"));
+        assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
+        assert_eq!(parse_flag_events(&mail).unwrap(), vec![
+            FlagEvent::Requested { flag: "needinfo".to_string(), attachment: 0 },
+        ]);
+        let (changes, comments) = parse_bugmail_change(&mail, true).unwrap();
+        assert_eq!(changes, vec![change("Flags", "", "needinfo?(me@example.com)")]);
+        assert_eq!(comments, vec![
+            (5, "Alice Example [:alice] ".to_string(), "Can you take a look at this?".to_string()),
+        ]);
+
+        // Flag-only recipients get the flag events and comments but no change table
+        let raw = load("changed-request-answered.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
+        assert_eq!(parse_flag_events(&mail).unwrap(), vec![
+            FlagEvent::Answered {
+                flag: "review".to_string(),
+                attachment: 9000001,
+                granted: Some(true),
+                author: "Carol Example [:carol]".to_string(),
+                author_email: "carol@example.com".to_string(),
+            },
+            FlagEvent::Answered {
+                flag: "feedback".to_string(),
+                attachment: 0,
+                granted: Some(false),
+                author: "Bob Example".to_string(),
+                author_email: "bob@example.com".to_string(),
+            },
+            FlagEvent::Answered {
+                flag: "needinfo".to_string(),
+                attachment: 0,
+                granted: None,
+                author: "Bob Example".to_string(),
+                author_email: "bob@example.com".to_string(),
+            },
+        ]);
+        let (changes, comments) = parse_bugmail_change(&mail, true).unwrap();
+        assert_eq!(changes, vec![]);
+        assert_eq!(comments.len(), 1);
+
+        // Plain changed bugmails have no flag events
+        let raw = load("changed.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert!(parse_flag_events(&mail).is_err());
     }
 
     #[test]
@@ -767,5 +929,12 @@ mod tests {
             description: "Steps to reproduce:\n1. Look at a gadget.\n\nIt is too shiny.".to_string(),
             changes: vec![],
         });
+
+        let raw = load("new-request.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(parse_flag_events(&mail).unwrap(), vec![
+            FlagEvent::Requested { flag: "review".to_string(), attachment: 9000002 },
+        ]);
+        assert_eq!(parse_bugmail_newbug(&mail).unwrap().title, "Gadgets are too shiny");
     }
 }

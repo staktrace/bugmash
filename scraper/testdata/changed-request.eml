@@ -1,0 +1,107 @@
+Return-Path: <bugzilla-daemon@example.com>
+From: bugzilla-daemon@example.com
+To: me@example.com
+Subject: [Bug 123456] Widgets render upside down
+Date: Thu, 10 Dec 2026 03:05:22 +0000
+X-Bugzilla-Reason: FlagRequestee CC
+X-Bugzilla-Type: changed request
+X-Bugzilla-Watch-Reason: None
+X-Bugzilla-ID: 123456
+X-Bugzilla-Product: Core
+X-Bugzilla-Who: alice@example.com
+X-Bugzilla-Flag-Requestee: me@example.com
+X-Bugzilla-Changed-Fields: Flags Comment Created
+Message-ID: <bug-123456-1-abcdef@https.bugzilla.example.com/>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="17968446420.aBcD.1"
+
+--17968446420.aBcD.1
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Alice Example [:alice] <alice@example.com> has requested needinfo from you on this bug.
+
+https://bugzilla.example.com/show_bug.cgi?id=123456
+
+Alice Example [:alice] <alice@example.com> changed:
+
+           What    |Removed                     |Added
+----------------------------------------------------------------------------
+              Flags|                            |needinfo?(me@example.com)
+
+--- Comment #5 from Alice Example [:alice] <alice@example.com> 2026-12-09 22:05:20 EST ---
+Can you take a look at this?
+
+-- 
+Configure bugmail: https://bugzilla.example.com/userprefs.cgi?tab=email
+
+------- You are receiving this mail because: -------
+You are watching the component for the bug.
+
+--17968446420.aBcD.1
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html>
+    <head>
+      <base href="https://bugzilla.example.com/">
+    </head>
+    <body style="font-family: sans-serif">
+
+    <div id="flag_events">
+      <ul>
+        <li><span class="vcard"><a class="email" href="mailto:alice&#64;example.com" title="Alice Example [:alice] &lt;alice&#64;example.com&gt;"> <span class="fn">Alice Example [:alice]</span></a>
+</span>
+          has requested needinfo
+          from you on this bug.
+        </li>
+      </ul>
+    </div>
+    <hr style="border: 1px dashed #969696">
+<b><span class="vcard"><a class="email" href="mailto:alice&#64;example.com" title="Alice Example [:alice] &lt;alice&#64;example.com&gt;"> <span class="fn">Alice Example [:alice]</span></a>
+</span> changed
+          <a class="bz_bug_link
+          bz_status_NEW"
+   title="NEW - title"
+   href="https://bugzilla.example.com/show_bug.cgi?id=123456">Bug 123456</a>
+          at 2026-12-09 22:05:20 EST</b>:<br>
+      </b>
+
+        <br>
+        <div class="diffs">
+          <table border="0" cellspacing="0" cellpadding="5">
+      <tr class="head">
+        <td class="c1" style="border-bottom: 1px solid #969696; border-right: 1px solid #969696"><b>What</b></td>
+        <td class="c2" style="border-bottom: 1px solid #969696; border-right: 1px solid #969696"><b>Removed</b></td>
+        <td class="c3" style="border-bottom: 1px solid #969696"><b>Added</b></td>
+      </tr>
+
+    <tr>
+      <td class="c1" style="border-right: 1px solid #969696" nowrap>Flags</td>
+      <td class="c2" style="border-right: 1px solid #969696">
+      </td>
+      <td>needinfo?(me@example.com)
+      </td>
+    </tr>
+      </table>
+    </div>
+    <br>
+
+    <div id="comments">
+        <div>
+            <b><a href="https://bugzilla.example.com/show_bug.cgi?id=123456#c5">Comment # 5</a>
+              on <a href="https://bugzilla.example.com/show_bug.cgi?id=123456">Bug 123456</a>
+              from <span class="vcard"><a class="email" href="mailto:alice&#64;example.com" title="Alice Example [:alice] &lt;alice&#64;example.com&gt;"> <span class="fn">Alice Example [:alice]</span></a>
+</span>
+              at 2026-12-09 22:05:20 EST
+            </b>
+          <div class="comment" ><p>Can you take a look at this?</p>
+</div>
+        </div>
+    </div>
+    <br>
+
+    </body>
+</html>
+
+--17968446420.aBcD.1--
