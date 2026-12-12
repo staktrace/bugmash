@@ -51,7 +51,16 @@ fn get_db() -> Result<mysql::Pool, String> {
     let mut file = File::open(mycnf).map_err(|e| format!("{:?}", e))?;
     let mut connstr = String::new();
     let _ = file.read_to_string(&mut connstr).map_err(|e| format!("{:?}", e))?;
-    mysql::Pool::new(connstr).map_err(|e| format!("{:?}", e))
+    mysql::Pool::new(db_opts(&connstr)?).map_err(|e| format!("{:?}", e))
+}
+
+fn db_opts(connstr: &str) -> Result<mysql::Opts, String> {
+    let opts = mysql::Opts::from_url(connstr).map_err(|e| format!("{:?}", e))?;
+    let mut builder = mysql::OptsBuilder::from_opts(opts);
+    // FROM_UNIXTIME() converts using the session time zone, so pin it to UTC
+    // to store UTC timestamps like filter.php does.
+    builder.init(vec!["SET time_zone = '+00:00'"]);
+    Ok(builder.into())
 }
 
 fn get_body_with_type(mail: &ParsedMail, body_type: &'static str) -> Result<Option<String>, MailParseError> {
@@ -790,6 +799,13 @@ mod tests {
 
     fn change(field: &str, old: &str, new: &str) -> (String, String, String) {
         (field.to_string(), old.to_string(), new.to_string())
+    }
+
+    #[test]
+    fn test_db_opts_use_utc() {
+        let opts = db_opts("mysql://user:pass@localhost/bugmash").unwrap();
+        assert_eq!(opts.get_init(), vec!["SET time_zone = '+00:00'".to_string()]);
+        assert_eq!(opts.get_db_name().as_deref(), Some("bugmash"));
     }
 
     #[test]
