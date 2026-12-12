@@ -389,8 +389,18 @@ fn scrape_bugmail_newbug(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i
 }
 
 fn scrape_change_table(dom: &DOM, field_prefix: &str) -> Result<Vec<(String, String, String)>, String> {
+    // There is one div.diffs table per person who made changes, e.g. when
+    // bugzilla batches up changes made by several people into one bugmail.
     let mut changes = Vec::new();
-    let mut change_row = dom.at("div.diffs tr.head").and_then(|d| d.next());
+    for diffs in dom.find("div.diffs") {
+        changes.append(&mut scrape_diffs_table(&diffs, field_prefix)?);
+    }
+    Ok(changes)
+}
+
+fn scrape_diffs_table(diffs: &DOM, field_prefix: &str) -> Result<Vec<(String, String, String)>, String> {
+    let mut changes = Vec::new();
+    let mut change_row = diffs.at("tr.head").and_then(|d| d.next());
     while let Some(tr) = change_row {
         let field = tr.at("td.c1")
             .map(|d| d.text_all())
@@ -675,6 +685,19 @@ mod tests {
         ]);
         assert_eq!(comments, vec![
             (3, "Alice Example [:alice] ".to_string(), "Fixed by flipping the widgets.\nShould be in the next nightly.".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn test_changed_multiple_tables() {
+        let raw = load("changed-multi.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        let (changes, _comments) = parse_bugmail_change(&mail).unwrap();
+        assert_eq!(changes, vec![
+            change("Status", "NEW", "RESOLVED"),
+            change("Resolution", "", "FIXED"),
+            change("Priority", "--", "P2"),
+            change("CC", "", "me@example.com"),
         ]);
     }
 
