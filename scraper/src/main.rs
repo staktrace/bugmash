@@ -329,8 +329,15 @@ fn scrape_bugmail_request(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: 
     Ok(())
 }
 
-fn scrape_bugmail_newbug(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
-    let reason = bugzilla_normalized_reason(mail)?;
+#[derive(Debug, PartialEq)]
+struct NewBug {
+    title: String,
+    author: String,
+    description: String,
+    changes: Vec<(String, String, String)>,
+}
+
+fn parse_bugmail_newbug(mail: &ParsedMail) -> Result<NewBug, String> {
     let dom = bugmail_body(mail)?;
     let mut title = None;
     let author = bugmail_header(mail, "Who")?.ok_or("Couldn't find new bug author".to_string())?;
@@ -353,18 +360,30 @@ fn scrape_bugmail_newbug(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i
     }
     let title = title.ok_or("Couldn't find bug summary in new bug details table".to_string())?;
 
+    let changes = scrape_change_table(&dom, "")?;
+    Ok(NewBug {
+        title,
+        author,
+        description: description.to_string(),
+        changes,
+    })
+}
+
+fn scrape_bugmail_newbug(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
+    let reason = bugzilla_normalized_reason(mail)?;
+    let newbug = parse_bugmail_newbug(mail)?;
+
     db.prep_exec(r#"INSERT INTO newbugs (bug, stamp, reason, title, author, description)
                     VALUES (:id, FROM_UNIXTIME(:stamp), :reason, :title, :author, :description)"#, params! {
         id,
         stamp,
         "reason" => &reason,
-        title,
-        author,
-        description
+        "title" => &newbug.title,
+        "author" => &newbug.author,
+        "description" => &newbug.description
     }).map_err(|e| format!("{:?}", e))?;
 
-    let changes = scrape_change_table(&dom, "")?;
-    insert_changes(db, id, stamp, &reason, &changes)?;
+    insert_changes(db, id, stamp, &reason, &newbug.changes)?;
 
     Ok(())
 }
@@ -389,8 +408,7 @@ fn scrape_change_table(dom: &DOM, field_prefix: &str) -> Result<Vec<(String, Str
     Ok(changes)
 }
 
-fn scrape_bugmail_depchange(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
-    let reason = bugzilla_normalized_reason(mail)?;
+fn parse_bugmail_depchange(mail: &ParsedMail, id: &str) -> Result<Vec<(String, String, String)>, String> {
     let dom = bugmail_body(mail)?;
     let depbug_text = dom.at("body > b").map(|d| d.text_all()).ok_or("Unable to find bug dependency sentence")?;
     let depbug_re = Regex::new(r"(?i)bug (\d+) depends on bug(?: |&nbsp;)(\d+), which changed state.").unwrap();
@@ -400,7 +418,12 @@ fn scrape_bugmail_depchange(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp
     }
 
     let depbug = &depbug_m[2];
-    let changes = scrape_change_table(&dom, &format!("depbug-{}-", depbug))?;
+    scrape_change_table(&dom, &format!("depbug-{}-", depbug))
+}
+
+fn scrape_bugmail_depchange(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
+    let reason = bugzilla_normalized_reason(mail)?;
+    let changes = parse_bugmail_depchange(mail, id)?;
     insert_changes(db, id, stamp, &reason, &changes)
 }
 
@@ -422,27 +445,33 @@ fn scrape_comments(mail: &ParsedMail) -> Result<Vec<(i32, String, String)>, Stri
     Ok(comment_tuples)
 }
 
-fn scrape_bugmail_change(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
-    let reason = bugzilla_normalized_reason(mail)?;
+fn parse_bugmail_change(mail: &ParsedMail) -> Result<(Vec<(String, String, String)>, Vec<(i32, String, String)>), String> {
     let dom = bugmail_body(mail)?;
-
     let changes = scrape_change_table(&dom, "")?;
-    insert_changes(db, id, stamp, &reason, &changes)?;
-
     let comments = scrape_comments(mail)?;
-    insert_comments(db, id, stamp, &reason, &comments)?;
-
     if changes.len() == 0 && comments.len() == 0 {
         return Err("Unable to extract meaningful data from changed email".to_string());
     }
+    Ok((changes, comments))
+}
+
+fn scrape_bugmail_change(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
+    let reason = bugzilla_normalized_reason(mail)?;
+    let (changes, comments) = parse_bugmail_change(mail)?;
+    insert_changes(db, id, stamp, &reason, &changes)?;
+    insert_comments(db, id, stamp, &reason, &comments)?;
     Ok(())
 }
 
-fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> {
-    if bz_type == "nag" {
-        return Ok(());
-    }
+#[derive(Debug, PartialEq)]
+struct BugmailMetadata {
+    id: String,
+    stamp: i64,
+    title: String,
+    secure: bool,
+}
 
+fn parse_bugmail_metadata(mail: &ParsedMail) -> Result<BugmailMetadata, String> {
     let secure = bugmail_header(mail, "Secure-Email")?.is_some();
     let id = bugmail_header(mail, "ID")?.ok_or("Unable to find bug id".to_string())?;
     let stamp = mail_header(mail, "Date")?.map(|v| dateparse(&v).unwrap_or(0)).unwrap_or(0);
@@ -450,7 +479,17 @@ fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> 
     let subject = mail_header(mail, "Subject")?.ok_or("Unable to find subject header".to_string())?;
     let subject_re = Regex::new(r"(?sU)\[Bug \d+\] (.*)( : \[Attachment.*)?$").unwrap();
     let subject_m = subject_re.captures(&subject).ok_or("Subject header didn't match expected regex".to_string())?;
-    let title = &subject_m[1];
+    let title = subject_m[1].to_string();
+
+    Ok(BugmailMetadata { id, stamp, title, secure })
+}
+
+fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> {
+    if bz_type == "nag" {
+        return Ok(());
+    }
+
+    let BugmailMetadata { id, stamp, title, secure } = parse_bugmail_metadata(mail)?;
 
     let db = get_db()?;
     db.prep_exec(r#"INSERT INTO metadata (bug, stamp, title, secure, note)
@@ -458,7 +497,7 @@ fn scrape_bugzilla_mail(bz_type: &str, mail: &ParsedMail) -> Result<(), String> 
                                  ON DUPLICATE KEY UPDATE stamp=VALUES(stamp), title=VALUES(title), secure=VALUES(secure)"#, params! {
         "id" => &id,
         stamp,
-        title,
+        "title" => &title,
         secure,
     }).map_err(|e| format!("{:?}", e))?;
 
@@ -602,5 +641,65 @@ fn main() {
     if phabricator.is_some() {
         scrape_phabricator_mail(&mail).unwrap_or_else(|e| fail(&saved_file, "Error while scraping phab mail", e));
         fs::remove_file(&saved_file).unwrap_or_else(|e| fail(&saved_file, "Error removing file after processing", format!("{:?}", e)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(name: &str) -> Vec<u8> {
+        let path = format!("{}/testdata/{}", env!("CARGO_MANIFEST_DIR"), name);
+        fs::read(&path).unwrap_or_else(|e| panic!("Unable to read {}: {:?}", path, e))
+    }
+
+    fn change(field: &str, old: &str, new: &str) -> (String, String, String) {
+        (field.to_string(), old.to_string(), new.to_string())
+    }
+
+    #[test]
+    fn test_changed() {
+        let raw = load("changed.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(parse_bugmail_metadata(&mail).unwrap(), BugmailMetadata {
+            id: "123456".to_string(),
+            stamp: 1796871922,
+            title: "Widgets render upside down".to_string(),
+            secure: false,
+        });
+        assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "CC");
+        let (changes, comments) = parse_bugmail_change(&mail).unwrap();
+        assert_eq!(changes, vec![
+            change("Status", "NEW", "RESOLVED"),
+            change("Resolution", "", "FIXED"),
+        ]);
+        assert_eq!(comments, vec![
+            (3, "Alice Example [:alice] ".to_string(), "Fixed by flipping the widgets.\nShould be in the next nightly.".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn test_dep_changed() {
+        let raw = load("dep_changed.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(bugzilla_normalized_reason(&mail).unwrap(), "Watch");
+        assert_eq!(parse_bugmail_depchange(&mail, "123456").unwrap(), vec![
+            change("depbug-345678-Status", "NEW", "RESOLVED"),
+            change("depbug-345678-Resolution", "---", "FIXED"),
+        ]);
+        assert!(parse_bugmail_depchange(&mail, "999999").is_err());
+    }
+
+    #[test]
+    fn test_new() {
+        let raw = load("new.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(parse_bugmail_metadata(&mail).unwrap().title, "New: Gadgets are too shiny");
+        assert_eq!(parse_bugmail_newbug(&mail).unwrap(), NewBug {
+            title: "Gadgets are too shiny".to_string(),
+            author: "bob@example.com".to_string(),
+            description: "Steps to reproduce:\n1. Look at a gadget.\n\nIt is too shiny.".to_string(),
+            changes: vec![],
+        });
     }
 }
