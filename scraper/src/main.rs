@@ -440,7 +440,9 @@ fn scrape_bugmail_depchange(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp
 fn scrape_comments(mail: &ParsedMail) -> Result<Vec<(i32, String, String)>, String> {
     let mut comment_tuples = Vec::new();
     let body = bugmail_body_text(mail)?;
-    let body_re = Regex::new(r"(?sU)-- Comment #(\d+) from ([^\n]*) ---\n(.*)\n\n--").unwrap();
+    // The trailing "--" of one comment eats the start of the next comment's
+    // "--- Comment" header, so only require one leading dash here.
+    let body_re = Regex::new(r"(?sU)- Comment #(\d+) from ([^\n]*) ---\n(.*)\n\n--").unwrap();
     for capture in body_re.captures_iter(&body) {
         let comment_num = &capture[1];
         let mut author = String::from(&capture[2]);
@@ -692,12 +694,16 @@ mod tests {
     fn test_changed_multiple_tables() {
         let raw = load("changed-multi.eml");
         let mail = mailparse::parse_mail(&raw).unwrap();
-        let (changes, _comments) = parse_bugmail_change(&mail).unwrap();
+        let (changes, comments) = parse_bugmail_change(&mail).unwrap();
         assert_eq!(changes, vec![
             change("Status", "NEW", "RESOLVED"),
             change("Resolution", "", "FIXED"),
             change("Priority", "--", "P2"),
             change("CC", "", "me@example.com"),
+        ]);
+        assert_eq!(comments, vec![
+            (3, "Alice Example [:alice] ".to_string(), "Fixed by flipping the widgets.\nShould be in the next nightly.".to_string()),
+            (4, "Bob Example ".to_string(), "Reopening, still broken on Linux.".to_string()),
         ]);
     }
 
