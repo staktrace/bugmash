@@ -420,15 +420,28 @@ fn scrape_diffs_table(diffs: &DOM, field_prefix: &str) -> Result<Vec<(String, St
 
 fn parse_bugmail_depchange(mail: &ParsedMail, id: &str) -> Result<Vec<(String, String, String)>, String> {
     let dom = bugmail_body(mail)?;
-    let depbug_text = dom.at("body > b").map(|d| d.text_all()).ok_or("Unable to find bug dependency sentence")?;
+    // Each dependency that changed state gets its own sentence followed by
+    // its own div.diffs table.
     let depbug_re = Regex::new(r"(?i)bug (\d+) depends on bug(?: |&nbsp;)(\d+), which changed state.").unwrap();
-    let depbug_m = depbug_re.captures(&depbug_text).ok_or("Dependency sentence didn't match expected regex".to_string())?;
-    if &depbug_m[1] != id {
-        return Err("Dependency sentence referred to wrong bug id".to_string());
+    let depbug_texts: Vec<String> = dom.find("body > b").iter().map(|d| d.text_all()).filter(|t| depbug_re.is_match(t)).collect();
+    if depbug_texts.is_empty() {
+        return Err("Unable to find bug dependency sentence".to_string());
+    }
+    let tables = dom.find("div.diffs");
+    if tables.len() != depbug_texts.len() {
+        return Err(format!("Found {} dependency sentences but {} change tables", depbug_texts.len(), tables.len()));
     }
 
-    let depbug = &depbug_m[2];
-    scrape_change_table(&dom, &format!("depbug-{}-", depbug))
+    let mut changes = Vec::new();
+    for (depbug_text, table) in depbug_texts.iter().zip(tables.iter()) {
+        let depbug_m = depbug_re.captures(depbug_text).unwrap();
+        if &depbug_m[1] != id {
+            return Err("Dependency sentence referred to wrong bug id".to_string());
+        }
+        let depbug = &depbug_m[2];
+        changes.append(&mut scrape_diffs_table(table, &format!("depbug-{}-", depbug))?);
+    }
+    Ok(changes)
 }
 
 fn scrape_bugmail_depchange(mail: &ParsedMail, db: &mysql::Pool, id: &str, stamp: i64) -> Result<(), String> {
@@ -732,6 +745,15 @@ mod tests {
             change("depbug-345678-Resolution", "---", "FIXED"),
         ]);
         assert!(parse_bugmail_depchange(&mail, "999999").is_err());
+
+        let raw = load("dep_changed-multi.eml");
+        let mail = mailparse::parse_mail(&raw).unwrap();
+        assert_eq!(parse_bugmail_depchange(&mail, "123456").unwrap(), vec![
+            change("depbug-345678-Status", "NEW", "RESOLVED"),
+            change("depbug-345678-Resolution", "---", "FIXED"),
+            change("depbug-456789-Status", "RESOLVED", "REOPENED"),
+            change("depbug-456789-Resolution", "FIXED", "---"),
+        ]);
     }
 
     #[test]
