@@ -23,6 +23,11 @@ $_CHECK_SENDER = 1;
 // directory where emails that are not bugzilla emails will be dropped
 $_UNFILTERED_DIR = $_SERVER['HOME'] . '/Maildir/new';
 
+// directory where the scraper writes .err files (and the corresponding emails)
+// when it fails to process a bugmail. The dashboard shows the number of .err
+// files in this directory in its title bar. If unset, no errors are counted.
+$_ERROR_DIR = $_SERVER['HOME'] . '/scraper';
+
 // bugzilla installation URL base
 $_BASE_URL = 'https://bugzilla.mozilla.org';
 

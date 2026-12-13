@@ -389,10 +389,15 @@ foreach ($bblocks AS $bug => &$block) {
 $_DB->close();
 
 $errors = 0;
-$files = scandir( $_SERVER['DOCUMENT_ROOT'] . "/../../" );
-foreach ($files AS $file) {
-    if (strpos( strrev( $file ), "rre." ) === 0) {
-        $errors++;
+// $_ERROR_DIR comes from config.php; see scraper/config.php.sample.
+if (isset( $_ERROR_DIR ) && is_dir( $_ERROR_DIR )) {
+    $files = scandir( $_ERROR_DIR );
+    if ($files !== FALSE) {
+        foreach ($files AS $file) {
+            if (strpos( strrev( $file ), "rre." ) === 0) {
+                $errors++;
+            }
+        }
     }
 }
 
