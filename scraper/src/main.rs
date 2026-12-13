@@ -58,7 +58,7 @@ fn db_opts(connstr: &str) -> Result<mysql::Opts, String> {
     let opts = mysql::Opts::from_url(connstr).map_err(|e| format!("{:?}", e))?;
     let mut builder = mysql::OptsBuilder::from_opts(opts);
     // FROM_UNIXTIME() converts using the session time zone, so pin it to UTC
-    // to store UTC timestamps like filter.php does.
+    // to store timestamps in UTC regardless of the server default.
     builder.init(vec!["SET time_zone = '+00:00'"]);
     Ok(builder.into())
 }

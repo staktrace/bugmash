@@ -25,4 +25,11 @@ for i in $(grep -l "into DB" *.err 2>/dev/null); do
     ./pump.sh ${i%.err}
     rm $i ${i%.err}
 done
+# The Rust scraper reports database errors from the mysql crate instead, e.g.
+# "IoError { ... }" or "DriverError { Could not connect ... }" when the server
+# can't be reached, and "MySqlError { ... }" for errors reported by the server.
+for i in $(grep -l -e "IoError {" -e "DriverError {" -e "MySqlError {" *.err 2>/dev/null); do
+    ./pump.sh ${i%.err}
+    rm $i ${i%.err}
+done
 popd >/dev/null 2>&1
