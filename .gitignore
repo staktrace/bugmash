@@ -1,3 +1,4 @@
 scraper/config.php
 scraper/scraper.mysql.cnf
 scraper/target
+www/config.php
