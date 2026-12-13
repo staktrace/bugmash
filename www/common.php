@@ -7,8 +7,14 @@ function fail( $message ) {
     exit( 0 );
 }
 
-$BUGMASH_DIR = $_SERVER['DOCUMENT_ROOT'] . '/../scraper';
-include_once( $BUGMASH_DIR . '/config.php' );
+// Load the local config.php from the directory the requested script is served
+// from. That file sets $BUGMASH_DIR to the directory containing the real
+// config.php with the database credentials. SCRIPT_FILENAME is used rather
+// than __DIR__ because __DIR__ resolves symlinks, so it would point at the
+// directory holding the target of a symlinked script instead of the directory
+// the script is served from. See www/config.php.sample.
+require_once dirname( $_SERVER['SCRIPT_FILENAME'] ) . '/config.php';
+require_once $BUGMASH_DIR . '/config.php';
 $_GH_BASE_URL = "https://github.com/";
 $_PHAB_BASE_URL = "https://phabricator.services.mozilla.com";
 

@@ -1,0 +1,14 @@
+<?php
+
+// Copy this file to config.php and place it in the directory that the
+// web-facing PHP files (common.php, dashboard.php, etc.) are served from.
+// common.php loads it from there.
+//
+// This file should not contain any passwords, since it may live in a
+// web-accessible directory. It only needs to set $BUGMASH_DIR to the
+// directory that contains the real config.php with the database credentials
+// (see scraper/config.php.sample).
+
+$BUGMASH_DIR = '/path/to/bugmash-config';
+
+?>
